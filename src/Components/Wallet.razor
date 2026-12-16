@@ -1,0 +1,251 @@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<header>
+  <a class="brand" href="/"><span class="mark" aria-hidden="true">✳</span> XKOVA <span class="divider">/</span> Member Wallet</a>
+  <span class="badge">Synthetic Preview</span>
+  @if (view?.Member is not null)
+  {
+    <nav aria-label="Member">
+      <button data-tour-id="switch" class="quiet" disabled="@busy" @onclick='()=>Act("switch")'>Switch to @view.Recipient</button>
+      <button data-tour-id="logout" class="quiet" disabled="@busy" @onclick='()=>Act("logout")'>Sign Out</button>
+    </nav>
+  }
+  <div id="header-guide"></div>
+</header>
+<main aria-busy="@(busy ? "true" : "false")" data-chapter="@Chapter()">
+  @if(view is null)
+  {
+    <section><h1>Opening Your Wallet</h1>
+      @if(error is not null){ <button @onclick="Reload">Refresh</button> }
+    </section>
+  }
+  else if(view.Member is null)
+  {
+    <section class="welcome">
+      <div class="eyebrow">SPS · Member Payments</div>
+      <h1>From Sign-In<br />to Settlement</h1>
+      <p>Create a wallet for Alice, add test funds and pay Bob. Switch members to check what arrived.</p>
+      <button data-tour-id="login" disabled="@busy" @onclick='()=>Act("login")'>Sign In as Alice <span aria-hidden="true">→</span></button>
+      <small>This preview uses fictional accounts and simulated funds. No money moves.</small>
+    </section>
+    <aside class="sample"><div class="eyebrow">Sample Payment</div><div class="avatars" aria-hidden="true"><span>A</span>······→<span>B</span></div>
+      <div class="big">2.50 <small>dUSDC</small></div>
+      <p>Alice pays Bob on Avalanche Fuji</p>
+      <dl><dt>Network</dt><dd>Testnet</dd><dt>Preview fee</dt><dd>0.25 dUSDC</dd></dl>
+    </aside>
+  }
+  else
+  {
+    var pending = view.Activity.FirstOrDefault(x => x.Status is "Pending" or "Unknown" && x.Kind!="Received");
+    <section class="workspace">
+      <div class="line"><h1>@(view.Member)’s Wallet</h1><button class="quiet" disabled="@busy" @onclick="Reload">Refresh</button></div>
+      <div class="balance">
+        <span>Available Balance</span>
+        <div class="big">@view.Available <small>@view.Asset</small></div>
+        <div class="line"><span>@view.Network</span><span>@(view.Ready ? "● Ready" : "Setup needed")</span></div>
+        @if(view.Ready){ <code>@view.Address</code> }
+      </div>
+      <fieldset disabled="@busy">
+      @if(!view.Ready)
+      {
+        <h2>Create Your Wallet</h2>
+        <p>Set up a simulated wallet for @view.Member. Payments wait until this chain is ready.</p>
+        <button data-tour-id="provision" @onclick='()=>Act("provision")'>Create Wallet</button>
+      }
+      else if(view.Current is { } review)
+      {
+        <h2>@(review.Stage=="Review" ? "Review Payment" : "Sign Payment")</h2>
+        <dl>
+          <dt>Recipient</dt><dd>@review.Recipient</dd>
+          <dt>Amount</dt><dd>@review.Amount @view.Asset</dd>
+          <dt>Fee</dt><dd>@review.Fee @view.Asset</dd>
+          <dt>Total Due</dt><dd>@review.Total @view.Asset</dd>
+          <dt>Review Expires</dt><dd>@review.ExpiresAt.ToString("HH:mm:ss") UTC</dd>
+        </dl>
+        <p>@(review.Stage=="Review" ? "Confirm the saved terms with a simulated fresh sign-in." : "Authorization succeeded. Simulate signing the exact payment, then check settlement.")</p>
+        <div class="actions">
+          <button data-tour-id="cancel" class="secondary" @onclick='()=>Act("cancel",review.Reference)'>Cancel Review</button>
+          @if(review.Stage=="Review")
+          { <button data-tour-id="authorize" @onclick='()=>Act("authorize",review.Reference)'>Simulate Authorization</button> }
+          else
+          { <button data-tour-id="sign" @onclick='()=>Act("sign",review.Reference)'>Simulate Signing</button> }
+        </div>
+      }
+      else if(pending is not null)
+      {
+        <h2>@pending.Kind · @pending.Status</h2>
+        <p>Check this saved operation for a final result. Sending it again could create a duplicate.</p>
+        <button data-tour-id="reconcile" @onclick='()=>Act("reconcile",pending.Reference)'>Check Status</button>
+      }
+      else
+      {
+        <div class="actions tabs" role="group" aria-label="Wallet action">
+          <button aria-pressed="@(!funding ? "true":"false")" @onclick="() => funding=false">Send Payment</button>
+          <button aria-pressed="@(funding ? "true":"false")" data-tour-id="deposit" @onclick="() => funding=true">Add Funds</button>
+        </div>
+        @if(!funding)
+        {
+          <label for="recipient">Recipient</label>
+          <input id="recipient" readonly value="@view.Recipient" />
+        }
+        <label for="amount">Amount (@view.Asset)</label>
+        <input id="amount" inputmode="decimal" maxlength="80" @bind="amount" @bind:event="oninput" />
+        @if(funding)
+        {
+          <p>Preview deposits are limited to 1,000 dUSDC per request.</p>
+          <button data-tour-id="fund" @onclick='()=>Act("fund")'>Request Funding</button>
+        }
+        else
+        {
+          <label for="outcome">Preview Outcome</label>
+          <select id="outcome" @bind="outcome"><option>Confirmed</option><option>Failed</option><option>Unknown</option></select>
+          <p>The review includes a 0.25 dUSDC preview fee and expires after five minutes.</p>
+          <button data-tour-id="review" @onclick='()=>Act("review")'>Save Exact Review</button>
+        }
+      }
+      </fieldset>
+    </section>
+    <aside>
+      <div class="eyebrow">Wallet Activity</div>
+      <h2>Recent Transactions</h2>
+      @if(view.Activity.Length==0){ <p>Deposits and payments will appear here. Select an entry to inspect its receipt.</p> }
+      @foreach (var item in view.Activity)
+      {
+        <button class="entry" data-tour-id="@(item == view.Activity.FirstOrDefault() ? "receipt" : null)" @onclick="() => Open(item)" @key="item.Reference">
+          <span>@item.Kind <small>@(item.Kind=="Funding" ? "Sandbox bank" : item.Counterparty)</small></span>
+          <span>@item.Amount @view.Asset <small>@item.Status</small></span>
+        </button>
+      }
+      <details open>
+        <summary>How It Works</summary>
+        <p>Sign-in identifies the member. Fresh authorization confirms the review. A separate signature submits the payment. Only a confirmed result updates the settled balance.</p>
+        <p>Switch to @view.Recipient to inspect the other side of this preview.</p>
+      </details>
+    </aside>
+  }
+</main>
+<dialog id="receipt" aria-labelledby="receipt-title">
+  @if (selected is not null)
+  {
+    <h2 id="receipt-title">Transaction Details</h2>
+    <dl><dt>Kind</dt><dd>@selected.Kind</dd><dt>Status</dt><dd>@selected.Status</dd>
+    <dt>Amount</dt><dd>@selected.Amount @view?.Asset</dd><dt>Fee</dt><dd>@selected.Fee @view?.Asset</dd>
+    <dt>Created</dt><dd>@selected.CreatedAt.ToString("u")</dd></dl>
+    <p>Operation reference</p><code>@selected.Reference</code>
+    <button data-tour-id="close" @onclick="Close">Close</button>
+  }
+  <div id="receipt-guide"></div>
+</dialog>
+@if (error is not null || notice is not null)
+{
+  <div class="toast" role="@(error is null?"status":"alert")">
+    <span>@(error ?? notice)</span><button class="quiet" @onclick="Dismiss">Dismiss</button>
+  </div>
+}
+
+@code {
+    // Only stage names cross into the in-memory guide. Form values stay in Blazor.
+    private string? Chapter()
+    {
+        if (view == null) return null;
+        if (view.Member == null) return "login";
+        if (view.Current != null) return view.Current.Stage == "Review" ? "authorize" : "sign";
+        var latest = view.Activity.FirstOrDefault();
+        if (view.Activity.Any(x => x.Kind != "Received" && x.Status is "Pending" or "Unknown")) return "check";
+        if (latest is { Kind: "Received", Status: "Confirmed" }) return "receipt";
+        if (latest is { Kind: "Sent", Status: "Confirmed" }) return "switch";
+        if (!view.Ready) return "provision";
+        return funding ? "fund" : view.Available == "0" ? "deposit" : "review";
+    }
+
+    private sealed record Response(WalletView? View,string? Error);
+    private WalletView? view;
+    private IJSObjectReference? module;
+    private Receipt? selected;
+    private string? error,notice;
+    private bool busy,funding=true,show;
+    private CancellationTokenSource? messageLifetime;
+    private string amount="10",outcome="Confirmed";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if(firstRender)
+        {
+            module=await JS.InvokeAsync<IJSObjectReference>("import","./wallet.js");
+            await Reload();
+            StateHasChanged();
+        }
+        if(show && module is not null)
+        {
+            show=false;
+            await module.InvokeVoidAsync("showReceipt");
+        }
+    }
+
+    private void Open(Receipt receipt) { selected=receipt;show=true; }
+    private async Task Close() { await module!.InvokeVoidAsync("closeReceipt");selected=null; }
+    private void Dismiss()
+    {
+        messageLifetime?.Cancel();
+        messageLifetime?.Dispose();
+        messageLifetime=null;
+        error=null;
+        notice=null;
+    }
+    private async Task ClearNotice(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5),token);
+            if(!token.IsCancellationRequested) { notice=null; StateHasChanged(); }
+        }
+        catch(OperationCanceledException) { }
+    }
+    private Task Reload()=>Send(null);
+    private Task Act(string action, string? reference=null) =>
+        Send(new Command(action,view!.Version,reference,action is "review" or "fund" ? amount:null,
+            action=="review" ? view.Recipient:null,action=="review" ? outcome:null));
+
+    private async Task Send(Command? command)
+    {
+        if(busy || module is null) return;
+        busy=true;
+        Dismiss();
+        try
+        {
+            var response=await module.InvokeAsync<Response>("request",new object?[]{command});
+            if(response.View is null) { error=response.Error??"Refresh to check your wallet."; return; }
+            var next=response.View;
+            if(view?.Member!=next.Member)
+            {
+                amount=next.Available=="0"?"10":"2.50";
+                funding=next.Available=="0";
+                outcome="Confirmed";
+                selected=null;
+            }
+            if(command?.Action=="reconcile" && next.Available!="0") { funding=false; amount="2.50"; }
+            view=next;
+            notice=command?.Action switch {
+                "reconcile" => "Updated the saved operation.",
+                "sign" or "fund" => "Request submitted. Check its status.",
+                "review" => "Review saved for five minutes.",
+                "cancel" => "Review cancelled.",
+                _ => null
+            };
+            if(notice is not null)
+            {
+                messageLifetime = new();
+                _ = ClearNotice(messageLifetime.Token);
+            }
+        }
+        catch(JSException) { error="The request may have reached the server. Refresh before trying again."; }
+        finally {busy=false;}
+    }
+    public async ValueTask DisposeAsync()
+    {
+        Dismiss();
+        if(module is null) return;
+        try { await module.DisposeAsync(); } catch(JSDisconnectedException) { }
+    }
+}

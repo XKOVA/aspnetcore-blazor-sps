@@ -1,0 +1,39 @@
+{
+  "status": "provisioning",
+  "wallets": [
+    {
+      "id": "wlt_aaaaaaaaaaaaaaaaaaaaaa",
+      "tenant_id": "22222222-2222-4222-8222-222222222222",
+      "account_holder_id": "ah_aaaaaaaaaaaaaaaaaaaaaa",
+      "address": "0x1111111111111111111111111111111111111111",
+      "chain_id": "fixture",
+      "chain": {
+        "ref": "43113",
+        "kind": "evm",
+        "name": "Test chain",
+        "is_testnet": true,
+        "native_symbol": "fixture"
+      },
+      "custody_model": "custodial",
+      "provider": "fixture",
+      "state": "active",
+      "monitoring_status": "pending_live",
+      "created_at": "2099-01-01T00:00:00.000Z",
+      "updated_at": "2099-01-01T00:00:00.000Z"
+    }
+  ],
+  "chains": [
+    {
+      "wallet_id": "wlt_aaaaaaaaaaaaaaaaaaaaaa",
+      "chain": {
+        "ref": "43113",
+        "kind": "evm",
+        "name": "Test chain",
+        "is_testnet": true,
+        "native_symbol": "fixture"
+      },
+      "ready": true,
+      "monitoring_status": "pending_live"
+    }
+  ]
+}

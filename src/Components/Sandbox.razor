@@ -1,0 +1,174 @@
+@using MemberWallet.Infrastructure
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@implements IAsyncDisposable
+
+<header>
+  <a class="brand" href="/"><span class="mark" aria-hidden="true">✳</span> XKOVA <span class="divider">/</span> Member Wallet</a>
+  <span class="badge">Sandbox · Test Funds</span>
+  @if (view != null)
+  {
+    <nav aria-label="Member">
+      <button class="quiet" disabled="@busy" @onclick='() => Send("logout")'>Sign Out</button>
+    </nav>
+  }
+</header>
+<main aria-busy="@busy">
+  @if (view is null)
+  {
+    <section class="welcome">
+      <div class="eyebrow">SPS · Member Payments</div>
+      <h1>Open Your<br />Sandbox Wallet</h1>
+      <p>Sign in through your institution to check the test balance and review a payment. Only test assets are available.</p>
+      @if (loaded)
+      {
+        <button disabled="@busy" @onclick='() => Send("login")'>Sign In With Microsoft Entra ID</button>
+      }
+      else { <button disabled="@busy" @onclick="Refresh">Refresh</button> }
+    </section>
+  }
+  else
+  {
+    var wallet = view.Wallet;
+    <section class="workspace">
+      <div class="line"><h1>Member Wallet</h1><button class="quiet" disabled="@busy" @onclick="Refresh">Refresh</button></div>
+      <div class="balance">
+        <span>@wallet.Asset.Network · @wallet.Asset.Symbol</span>
+        @if (wallet.Ready)
+        {
+          @foreach(var line in wallet.Balances)
+          {
+            <div class="big">@line.Value <small>@wallet.Asset.Symbol</small></div>
+            <small>@line.Standard @(line.TokenId == null ? "" : "· "+line.TokenId)</small>
+          }
+          @if(wallet.Balances.Length==0){<p>No matching balance entry.</p>}
+          <code>@wallet.Address</code>
+        }
+        else { <p>Setup needed</p> }
+      </div>
+      @if (view.Review is { } review)
+      {
+        <h2>Payment Review</h2>
+        <dl><dt>Recipient</dt><dd>@review.Recipient</dd><dt>Debit</dt><dd>@review.Gross</dd>
+          <dt>Fee</dt><dd>@review.Fee</dd><dt>Recipient Gets</dt><dd>@review.Net</dd>
+          <dt>Expires</dt><dd>@review.Expires.ToString("u")</dd></dl>
+      }
+      @if(view.FundingAmount!=null) { <h2>Sandbox Funding</h2><p>@view.FundingAmount USD from test savings</p> }
+      @if(view.Resource!=null)
+      {
+        <h2>Operation Status</h2>
+        <p role="status">@view.Status</p><code>@view.Resource</code>
+        @if(view.Transaction!=null) { <p>Transaction hash</p><code>@view.Transaction</code> }
+      }
+      @if(view.Finished)
+      {
+        <button disabled="@busy" @onclick='() => Send("dismiss")'>Start Another Operation</button>
+      }
+      else if (view.Pending!=null)
+      {
+        <p>Creation has an unknown outcome. Only the original session can recover this request with its saved key.</p>
+        @if(view.SameSession){ <button disabled="@busy" @onclick='() => Send(view.Pending=="Funding"?"recover":"authorize")'>Recover Same Request</button> }
+      }
+      else if(view.Review!=null || view.Resource!=null)
+      {
+        @if (view.Resource==null) { <button class="secondary" disabled="@busy" @onclick='() => Send("dismiss")'>Discard Review</button> }
+        @if(view.SameSession && view.Review!=null && (view.Resource==null || view.Status=="pending_sign"))
+        {
+          <p>Continue to fresh authorization. Check the terms again before signing on XKOVA.</p>
+          <button disabled="@busy" @onclick='() => Send("authorize")'>Authorize Payment</button>
+        }
+        else if(view.Resource!=null){ <button disabled="@busy" @onclick="Refresh">Check Status</button> }
+      }
+      else if(wallet.Missing.Length>0)
+      {
+        <h2>Required Policies</h2>
+        @foreach(var policy in wallet.Missing)
+        {
+          @if(Uri.TryCreate(policy.Url,UriKind.Absolute,out var uri) && uri.Scheme=="https")
+          { <p><a href="@uri.AbsoluteUri" target="_blank" rel="noopener noreferrer">@policy.Type · @policy.Version</a></p> }
+        }
+        <button disabled="@(busy || wallet.Missing.Any(p=>!p.Url.StartsWith("https://",StringComparison.Ordinal)))" @onclick='() => Send("consent")'>Accept Required Policies</button>
+      }
+      else if(!wallet.Ready)
+      {
+        <p>Request a wallet, then refresh to check monitoring on this network.</p>
+        <button disabled="@busy" @onclick='() => Send("provision")'>Set Up Wallet</button>
+      }
+      else
+      {
+        @if(wallet.Asset.Funding)
+        {
+          <div class="actions tabs">
+            <button aria-pressed="@(!funding ? "true":"false")" @onclick="() => funding=false">Send Payment</button>
+            <button aria-pressed="@(funding ? "true":"false")" @onclick="() => funding=true">Add Funds</button>
+          </div>
+        }
+        @if(!funding)
+        {
+          <label for="recipient">Recipient test wallet address</label><input id="recipient" @bind="recipient" maxlength="42" />
+        }
+        <label for="amount">@(funding?"Test savings debit in USD (up to 100)":$"Amount including fees in {wallet.Asset.Symbol}")</label>
+        <input id="amount" inputmode="decimal" @bind="amount" maxlength="80" />
+        @if(funding) { <p>Destination is your sandbox wallet above. Check the asset and network before continuing.</p> }
+        <button disabled="@busy" @onclick='() => Send(funding?"fund":"review")'>@(funding?"Request Sandbox Funding":"Review Payment")</button>
+      }
+    </section>
+  }
+  <aside class="sample"><div class="eyebrow">How It Works</div><h2>Review, Sign, Verify</h2>
+    <p>Your server checks your identity and wallet on the selected network. A separate fresh sign-in confirms who is authorizing this payment.</p>
+    <p>Signing happens on XKOVA. Return here and refresh for the current payment status. A redirect alone leaves settlement unverified.</p>
+  </aside>
+</main>
+@if(error!=null || notice!=null)
+{
+  <div class="toast" role="@(error==null?"status":"alert")"><span>@(error??notice)</span>
+  <button class="quiet" @onclick="Dismiss">Dismiss</button></div>
+}
+@code {
+    private sealed record Response(ActionView? View,string? Error,bool Navigating);
+    private ActionView? view;
+    private IJSObjectReference? module;
+    private string? error,notice;
+    private bool busy,loaded,funding;
+    private string amount="",recipient="";
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if(!firstRender) return;
+        module=await JS.InvokeAsync<IJSObjectReference>("import","./wallet.js");
+        await Refresh();
+        if(new Uri(Navigation.Uri).Query is "?login=failed" or "?action=failed")
+            error="Authorization did not complete. Check the existing session and operation status.";
+        StateHasChanged();
+    }
+    private Task Refresh()=>Send(null);
+    private void Dismiss(){error=notice=null;}
+    private async Task Send(string? action)
+    {
+        if(busy || module==null) return;
+        busy=true;
+        Dismiss();
+        try
+        {
+            var input=action==null ? null : new Command(action,view?.Version??"",Amount:amount,Recipient:recipient);
+            var result=await module.InvokeAsync<Response>("request",new object?[]{input});
+            if(result.Navigating) return;
+            if(result.Error!=null) {error=result.Error; return;}
+            if(result.View==null || result.View.Version!=view?.Version)
+            { amount=recipient=""; funding=false; }
+            view=result.View;
+            loaded=true;
+            notice=action switch {
+                "review"=>"Review saved. Check the recipient, network and amounts.",
+                "fund" or "recover" => "Funding request recorded. Refresh for settlement.",
+                "provision" => "Wallet setup requested. Refresh to check readiness.",
+                "consent" => "Policies accepted. Refresh to check your wallet.",
+                _=>null };
+        }
+        catch(JSException) {error="Request outcome unknown. Refresh before continuing.";}
+        finally {busy=false;}
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if(module!=null) try {await module.DisposeAsync();} catch(JSDisconnectedException){}
+    }
+}
